@@ -229,14 +229,13 @@ else if (WIFSIGNALED(status))
 ### 고아(orphan)
 부모가 먼저 죽었는데 자식이 살아 있는 상태. `init`(PID 1) 이 **자동으로 입양**해서 수거해줍니다. 그래서 고아는 **문제가 아닙니다** — 좀비가 문제입니다.
 
-## minishell 구현에서의 fork 사용 지점
+## 셸에서 fork 가 일어나는 지점
 
-이 저장소에서 fork가 일어나는 곳:
+셸이 fork 를 쓰는 전형적 지점:
 
-1. **외부 명령 실행** — `srcs/evaluation/eval_command.c`. 빌트인이 아니면 fork 후 자식에서 `execute_command()` → `execve()`.
-2. **파이프라인** — `srcs/evaluation/eval_pipeline.c`. 좌·우 각각 fork(총 2번).
-3. **heredoc 본문 수집** — `srcs/evaluation/eval_heredoc_utils.c`. 자식이 heredoc 입력을 pipe에 쓰고, 부모가 읽음.
-4. **heredoc 리다이렉션** — `srcs/evaluation/eval_io_redir_utils.c:set_heredoc()`. 수집된 본문을 자식이 pipe에 쓰고 부모가 stdin으로 연결.
+1. **외부 명령 실행** — 빌트인이 아니면 fork 후 자식에서 `execve()`.
+2. **파이프라인** — `cmd1 | cmd2` 에서 두 명령 각각 (N단이면 N번 또는 이진 트리 재귀).
+3. **heredoc 본문 수집** — 자식이 사용자 입력을 파이프에 쓰고, 부모가 받음 (Ctrl-C 로 heredoc 만 중단하고 셸은 살리려고).
 
 ### 빌트인은 왜 fork 하지 않나?
 
@@ -248,7 +247,7 @@ cd /tmp            # 셸 상태 변경
 echo hi | cd /tmp  # bash는 자식에서 cd 실행 — 부모 cwd는 안 바뀜
 ```
 
-bash는 **파이프라인 안에서만 빌트인도 자식에서 실행**합니다. minishell도 이를 따라야 합니다. 이 저장소는 `has_child` / `is_child` 플래그로 이를 관리합니다(`srcs/evaluation/eval_command.c` 참고).
+bash는 **파이프라인 안에서만 빌트인도 자식에서 실행**합니다. minishell도 이를 따라야 합니다. 보통 "자식 프로세스 안에 있는가" 를 나타내는 플래그(예: `is_child`)를 셸 상태에 두고, 이 플래그에 따라 fork 여부를 결정합니다.
 
 ## 예제: 외부 명령 하나 실행
 
@@ -297,7 +296,7 @@ int main(void)
 자식을 포크해놓고 `wait` 하지 않으면 좀비가 쌓임. 모든 fork 마다 대응하는 wait가 있어야 함.
 
 ### 4. 시그널 핸들러를 fork 직전까지 잘못 상태로 두기
-자식에서 실행되는 외부 프로그램은 부모 셸의 SIGINT 무시 설정을 그대로 받을 수 있음. `execve` 직전에 `restore_signal()` 로 default로 돌려놔야 함(`srcs/shell/shell_signal.c:73` 참고).
+자식에서 실행되는 외부 프로그램은 부모 셸의 SIGINT 무시 설정을 그대로 받을 수 있음. `execve` 직전에 시그널 핸들러를 `SIG_DFL` 로 복원해야 함.
 
 ### 5. `fork` 후 `printf` 가 중복 출력
 `stdio` 버퍼가 복제되기 때문에, fork 전에 출력한 내용이 **fflush 되지 않은 상태**라면 부모·자식 모두에서 다시 출력됩니다. `fork` 전에 `fflush(stdout)` 하거나, 셸 구현에서는 `write()` 만 쓰는 편이 안전합니다.

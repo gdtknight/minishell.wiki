@@ -213,7 +213,7 @@ while (wait(NULL) > 0);
 ```
 
 ### 2. 이진 트리 기반 (AST 재귀)
-이 저장소의 방식. 파이프라인을 왼쪽·오른쪽으로 쪼갠 이진 트리로 표현하고, 각 노드에서 fork 두 번.
+파이프라인을 왼쪽·오른쪽으로 쪼갠 이진 트리로 표현하고, 각 노드에서 fork 두 번. 재귀적으로 깔끔하다는 장점.
 
 ```
 cmd1 | cmd2 | cmd3
@@ -226,9 +226,8 @@ cmd1 | cmd2 | cmd3
         cmd2  cmd3
 ```
 
-- 재귀적으로 깔끔.
-- `srcs/evaluation/eval_pipeline.c` 가 이 방식.
 - N 깊이의 파이프라인에서 중간 프로세스가 N개 이상 생길 수 있다는 점은 감안할 것.
+- 파서가 이미 이진 트리를 만들어주면 평가기가 자연스럽게 재귀만 돌면 됨.
 
 ## SIGPIPE
 
@@ -256,7 +255,7 @@ cmd2: stdin ← pipe read, stdout ← outfile
 
 그래서 `cmd1 > file | cmd2` 에서 `cmd1` 의 출력은 파이프가 아닌 `file` 로 갑니다. bash와 동일.
 
-이 저장소에서는 `eval_command.c:set_cmd_form()` 이후 `set_io_from_prefix` / `set_io_from_suffix` 로 리다이렉션을 적용합니다.
+평가 단계에서는 "명령 정보를 `t_cmd_form` 같은 구조체에 채운 뒤, prefix · suffix 의 리다이렉션을 순서대로 적용" 하는 순서가 자연스럽습니다.
 
 ## heredoc — 파이프의 재미있는 활용
 
@@ -300,7 +299,7 @@ dup2(heredoc_pipe[0], STDIN_FILENO);
 close(heredoc_pipe[0]);
 ```
 
-이 저장소는 조금 다르게 동작합니다 — **먼저 AST 전체를 훑어서 모든 heredoc을 수집**해둔 뒤, 본격적으로 명령을 실행할 때 미리 수집된 본문을 pipe에 써 넣는 **2패스 구조**입니다. `srcs/evaluation/eval_heredoc.c` 와 `eval_heredoc_utils.c` 참조.
+**2패스 변형**: AST 전체를 평가 전에 한 번 훑어 모든 heredoc 본문을 미리 수집하고, 실제 명령 평가 때는 이미 준비된 파이프/파일을 stdin 으로 연결만 하는 구조도 흔합니다. bash 도 파싱 직후 미리 수집합니다. 장점은 `cmd1 && cat << EOF` 에서 `cmd1` 성공 여부와 무관하게 heredoc 입력이 자연스럽게 끝나는 것.
 
 ## 파이프 디스크립터 관리 체크리스트
 

@@ -50,7 +50,7 @@ tcsetattr(STDIN_FILENO, TCSANOW, &orig_term);
 ### 왜 셸에서 termios 가 필요한가
 
 1. **Ctrl-C 출력 방지** — 터미널은 Ctrl-C 를 누르면 `^C` 를 에코합니다. 셸은 이걸 때로 억제하고 싶을 수 있음(기본 설정으로 두면 readline 이 알아서 처리).
-2. **상태 복원** — 사용자가 외부 프로그램(`vim`) 을 실행하고 비정상 종료해서 터미널이 깨졌을 때, 셸이 복원해 줘야 함. 이 저장소는 `srcs/shell/tty_restore.c` 에서 이걸 담당.
+2. **상태 복원** — 사용자가 외부 프로그램(`vim`)을 실행하고 비정상 종료해서 터미널이 깨졌을 때, 셸 시작 시 `tcgetattr` 로 백업해뒀다가 각 명령 실행 후 `tcsetattr` 로 복원합니다.
 3. **비대화형 모드 감지**: `isatty(fd)` 가 터미널인지 확인.
 
 ## `isatty`, `ttyname`
@@ -69,7 +69,7 @@ else
     /* 파이프/리다이렉트된 stdin — get_next_line 사용 */;
 ```
 
-이 저장소의 `srcs/main.c:169` `read_shell_input()` 이 정확히 이 분기를 합니다.
+입력 함수 안에서 이 분기를 먼저 하는 것이 표준 패턴.
 
 ## `ioctl(2)` — 장치 제어
 
@@ -120,7 +120,7 @@ int	tputs(const char *str, int affcnt,
 cc main.c -lreadline -I/opt/homebrew/opt/readline/include -L/opt/homebrew/opt/readline/lib
 ```
 
-이 저장소 Makefile 의 `READLINE_HEADER` / `READLINE_LINK` 변수가 이걸 처리합니다(Linux 에서는 기본 경로라 빈 값).
+Makefile 에서 OS 감지(`uname -s`)로 readline 경로를 분기시키는 패턴이 흔합니다(Linux 에서는 기본 경로라 빈 값).
 
 ### 핵심 API
 
@@ -205,7 +205,7 @@ readline 은 기본적으로 시그널을 "가로챕니다". `rl_catch_signals =
 
 ## 프롬프트 이스케이프 문자
 
-minishell 의 프롬프트에 색을 넣으면 예쁘지만, **이스케이프 시퀀스의 폭을 readline 이 0으로 계산**하도록 알려줘야 합니다. 안 그러면 긴 줄 편집 시 커서가 어긋남.
+프롬프트에 색을 넣으면 예쁘지만, **이스케이프 시퀀스의 폭을 readline 이 0으로 계산**하도록 알려줘야 합니다. 안 그러면 긴 줄 편집 시 커서가 어긋남.
 
 ```c
 #define RED_START    "\001\033[31m\002"
@@ -214,7 +214,7 @@ minishell 의 프롬프트에 색을 넣으면 예쁘지만, **이스케이프 �
 
 - `\001` (RL_PROMPT_START_IGNORE) 와 `\002` (RL_PROMPT_END_IGNORE) 사이는 readline 이 **길이 0으로 계산**.
 
-이 저장소는 `srcs/shell/shell.h:23` 에 `PROMPT` 매크로가 있는데, 색을 쓰지만 이스케이프 가드는 안 걸려 있습니다(편집 시 아주 긴 줄에서 이상할 수 있음, 개선 여지).
+색 있는 프롬프트를 쓰면서 이 가드 문자를 빠뜨리면, 긴 입력을 편집할 때 커서 위치가 어긋나는 증상이 생깁니다.
 
 ## 예제: 최소 readline 셸 루프
 
@@ -266,13 +266,6 @@ async-signal-safe 아님. `write` + readline 함수만.
 
 ### 6. 터미널 상태 복원을 빠뜨림
 자식 프로그램이 raw 모드로 바꿔놓고 비정상 종료하면 터미널이 이상해짐. `tcgetattr` 로 백업해두고, fork 후 waitpid 복귀 시 `tcsetattr` 로 복원.
-
-## 이 프로젝트에서의 매핑
-
-- `readline` 호출: `srcs/main.c:173`
-- 히스토리: `srcs/main.c:149` `add_history()`
-- 터미널 상태 복원: `srcs/shell/tty_restore.c`
-- 프롬프트 정의: `srcs/shell/shell.h:23` (이스케이프 가드 없음)
 
 ## 관련 맨페이지 / 문서
 

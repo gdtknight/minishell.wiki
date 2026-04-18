@@ -132,7 +132,7 @@ nonexistent_cmd
 echo $?           # 127
 ```
 
-이 저장소도 이 규약을 따릅니다 (`includes/eval.h:32` `PERMISSION_DENIED_CODE = 126`, `COMMAND_NOT_FOUND_CODE = 127`).
+minishell 구현도 이 규약을 따라야 하므로 `PERMISSION_DENIED_CODE = 126`, `COMMAND_NOT_FOUND_CODE = 127` 같은 상수를 정의해두면 편리합니다.
 
 ## 에러 메시지 포맷
 
@@ -204,7 +204,7 @@ void	execute_command(t_cmd_form *form)
 
 ### 절대/상대 경로 검증 순서
 
-위 예시는 `access(F_OK)` 로 존재 여부를 먼저 검사하고 `access(X_OK)` 로 실행 권한 검사. 이 저장소 `srcs/execution/execute_command.c` 의 실제 구현도 비슷.
+위 예시는 `access(F_OK)` 로 존재 여부를 먼저 검사하고 `access(X_OK)` 로 실행 권한 검사. 이렇게 두 번 나눠 검사하면 bash 호환 에러 메시지를 구분해 출력하기 쉬워집니다.
 
 ## 디렉터리 실행 시도
 
@@ -216,16 +216,16 @@ echo $?           # 126
 
 디렉터리를 `execve` 에 넘기면 `errno = EACCES` 로 실패하고 "Is a directory" 를 명시적으로 출력해야 bash 와 호환. `stat`/`S_ISDIR` 로 먼저 검사하면 정확히 구분 가능.
 
-이 저장소는 현재 디렉터리 구분까지는 안 하고 perror 에 의존. 괜찮음.
+디렉터리 구분까지 안 해도 perror 메시지로 충분한 피드백을 주면 OK. 완벽을 기하려면 `stat` 으로 먼저 검사해 메시지를 bash 와 동일하게 맞추면 됩니다.
 
 ## envp 를 execve 에 어떻게 넘기는가
 
 `execve` 의 세 번째 인자는 `char **envp` — `"KEY=VALUE"` 스트링 배열에 `NULL` 종료.
 
-이 저장소는 **환경 변수를 내부적으로 해시맵**에 저장하므로, execve 직전에 해시맵 → `char**` 로 재구성:
+셸이 **환경 변수를 내부적으로 해시맵**에 저장한다면, execve 직전에 해시맵 → `char**` 로 재구성해야 합니다:
 
 ```c
-char	**lst_from_hashmap(t_hash_map *map)
+char	**materialize_envp(t_hash_map *map)
 {
     int count = count_entry(map);
     char **result = malloc(sizeof(char *) * (count + 1));
@@ -255,11 +255,11 @@ FOO=bar LD_PRELOAD=lib.so ./program
 
 구현:
 
-1. 해시맵 → `char**` 복제.
+1. 해시맵 → `char**` 복제 (또는 현재 envp 복사).
 2. AST의 `cmd_prefix` 를 훑어 각 `ASSIGN_WORD` 를 배열에 추가 또는 덮어쓰기.
 3. 이 수정된 `envp` 를 execve 에 넘김.
 
-이 저장소의 `srcs/evaluation/eval_prefix_assign.c:append_prefix_assign()` 이 이를 수행.
+**중요**: 부모 셸의 해시맵/환경은 건드리지 않고, 자식에게 넘길 배열만 수정해야 "cmd 가 끝나면 변수도 사라진다" 는 의미가 지켜집니다.
 
 ## 특수 케이스
 
@@ -269,7 +269,7 @@ FOO=bar LD_PRELOAD=lib.so ./program
 ""              # bash: command not found
 ```
 
-빈 문자열을 명령으로 넘기면 "command not found" 로 처리. 이 저장소도 비슷.
+빈 문자열을 명령으로 넘기면 "command not found" 로 처리. 별도 분기 없이 find_path 실패 경로에 태우면 자동 처리됩니다.
 
 ### cmd_word 가 없을 때
 
@@ -281,7 +281,7 @@ FOO=bar         # 환경 변수 선언만 (cmd 없음)
 - 대신 `FOO=bar` 를 **현재 셸의 환경**에 적용 (bash 규칙).
 - last_status = 0.
 
-이 저장소의 구현이 이 경로를 완전히 지원하는지 확인 필요.
+단독 할당 경로를 빼먹기 쉬우니 평가 단계에서 **"cmd_word 가 NULL 이면 prefix 의 할당을 셸 환경에 영구 적용"** 분기를 명시적으로 두세요.
 
 ### 권한은 있는데 실행 불가 (ELF 손상 등)
 
@@ -309,14 +309,6 @@ execve 실패 후 return 하면 자식이 부모 코드로 돌아가 셸이 두 
 
 ### 7. PATH 검색 결과 메모리 관리
 검색 성공 시 `find_path` 가 **새로 할당**한 경로를 리턴 — 사용 후 free. execve 로 넘겨서 프로세스 교체되면 해제 의미 없지만, execve 실패 시엔 해제 필요. 자식은 어차피 `_exit` 으로 나가니 괜찮다고 할 수 있지만, 깔끔하게 free 하는 습관 권장.
-
-## 이 프로젝트에서의 매핑
-
-- `find_path`: `srcs/execution/execute_utils.c`
-- `execute_command`: `srcs/execution/execute_command.c`
-- `execute_builtin`: `srcs/execution/execute_builtin.c`
-- prefix assign 적용: `srcs/evaluation/eval_prefix_assign.c`
-- envp 재구성: `srcs/utils/env_utils.c:lst_from_hashmap()`
 
 ## 다음 읽을 페이지
 
